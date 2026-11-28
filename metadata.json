@@ -1,0 +1,6 @@
+{
+  "name": "PRECIOUSMONEY",
+  "description": "Royal Blue & Gold fintech contribution savings, manual bank transfer receipt verification, and financial governance app backed by SQLite.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

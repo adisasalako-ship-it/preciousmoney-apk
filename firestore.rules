@@ -1,0 +1,344 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHexDigest(hex) {
+      return hex is string && hex.size() == 64 && hex.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Verified Firebase Auth email allowlist (zero get()/exists() — safe in list queries)
+    function isTokenAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email is string &&
+             request.auth.token.email in ['adisasalako@gmail.com', 'abdulwarithsalako@gmail.com'];
+    }
+
+    // Full admin verification for single-document operations
+    function isAdmin() {
+      return isTokenAdmin() ||
+             (isSignedIn() &&
+              exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true &&
+              get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'ADMIN');
+    }
+
+    function isNotLockedOut(adminUid) {
+      return !exists(/databases/$(database)/documents/security_lockouts/$(adminUid)) ||
+             get(/databases/$(database)/documents/security_lockouts/$(adminUid)).data.isLocked == false ||
+             get(/databases/$(database)/documents/security_lockouts/$(adminUid)).data.lockedUntil <= request.time;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['userId', 'memberId', 'fullName', 'role', 'emailVerified', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'memberId', 'fullName', 'role', 'emailVerified', 'createdAt', 'updatedAt']) &&
+             data.userId is string &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.memberId is string &&
+             data.memberId.size() >= 3 &&
+             data.memberId.size() <= 40 &&
+             data.fullName is string &&
+             data.fullName.size() >= 2 &&
+             data.fullName.size() <= 100 &&
+             data.role is string &&
+             data.role == 'MEMBER' &&
+             data.emailVerified is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['adminUid', 'email', 'memberId', 'role', 'active', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['adminUid', 'email', 'memberId', 'role', 'active', 'createdAt', 'updatedAt']) &&
+             data.adminUid is string &&
+             data.adminUid == adminUid &&
+             data.email is string &&
+             data.email == request.auth.token.email &&
+             data.memberId is string &&
+             data.memberId.size() >= 3 &&
+             data.memberId.size() <= 40 &&
+             data.role == 'ADMIN' &&
+             data.active is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSecurityVaultSlot(data, adminUid) {
+      return data.keys().hasAll(['adminUid', 'rotationId', 'passwordDigest', 'passwordLength', 'rotationIntervalSeconds', 'status', 'issuedAt', 'updatedAt']) &&
+             data.keys().hasOnly(['adminUid', 'rotationId', 'passwordDigest', 'passwordLength', 'rotationIntervalSeconds', 'status', 'issuedAt', 'updatedAt']) &&
+             data.adminUid == adminUid &&
+             isValidId(data.rotationId) &&
+             isValidHexDigest(data.passwordDigest) &&
+             data.passwordLength == 100 &&
+             data.rotationIntervalSeconds == 10 &&
+             data.status in ['ACTIVE', 'CONSUMED', 'EXPIRED'] &&
+             data.issuedAt is timestamp &&
+             data.issuedAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidConsumedRotation(data, rotationId) {
+      return data.keys().hasAll(['rotationId', 'adminUid', 'consumedAt']) &&
+             data.keys().hasOnly(['rotationId', 'adminUid', 'consumedAt']) &&
+             data.rotationId == rotationId &&
+             data.adminUid == request.auth.uid &&
+             data.consumedAt is timestamp &&
+             data.consumedAt <= request.time;
+    }
+
+    function isValidAdminClearance(data, adminUid) {
+      return data.keys().hasAll(['adminUid', 'clearanceToken', 'rotationId', 'status', 'expiresInSeconds', 'issuedAt', 'expiresAt', 'updatedAt']) &&
+             data.keys().hasOnly(['adminUid', 'clearanceToken', 'rotationId', 'status', 'expiresInSeconds', 'issuedAt', 'expiresAt', 'updatedAt']) &&
+             data.adminUid == adminUid &&
+             data.clearanceToken is string &&
+             data.clearanceToken.size() >= 16 &&
+             data.clearanceToken.size() <= 128 &&
+             isValidId(data.rotationId) &&
+             data.status in ['ACTIVE', 'REVOKED'] &&
+             data.expiresInSeconds is int &&
+             data.expiresInSeconds > 0 &&
+             data.expiresInSeconds <= 900 &&
+             data.issuedAt is timestamp &&
+             data.issuedAt <= request.time &&
+             data.expiresAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSecurityLockout(data, adminUid) {
+      return data.keys().hasAll(['adminUid', 'failedAttempts', 'isLocked', 'lockDurationSeconds', 'lockedUntil', 'updatedAt']) &&
+             data.keys().hasOnly(['adminUid', 'failedAttempts', 'isLocked', 'lockDurationSeconds', 'lockedUntil', 'updatedAt']) &&
+             data.adminUid == adminUid &&
+             data.failedAttempts is int &&
+             data.failedAttempts >= 0 &&
+             data.failedAttempts <= 100 &&
+             data.isLocked is bool &&
+             data.lockDurationSeconds is int &&
+             data.lockDurationSeconds >= 0 &&
+             data.lockDurationSeconds <= 3600 &&
+             data.lockedUntil is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidSecurityEvent(data, eventId) {
+      return data.keys().hasAll(['eventId', 'actorUid', 'memberId', 'eventType', 'severity', 'route', 'details', 'createdAt']) &&
+             data.keys().hasOnly(['eventId', 'actorUid', 'memberId', 'eventType', 'severity', 'route', 'details', 'createdAt']) &&
+             data.eventId == eventId &&
+             data.actorUid == request.auth.uid &&
+             data.memberId is string &&
+             data.memberId.size() >= 1 &&
+             data.memberId.size() <= 64 &&
+             data.eventType is string &&
+             data.eventType.size() >= 3 &&
+             data.eventType.size() <= 80 &&
+             data.severity in ['INFO', 'WARNING', 'HIGH', 'CRITICAL'] &&
+             data.route is string &&
+             data.route.size() <= 160 &&
+             data.details is string &&
+             data.details.size() <= 600 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isSignedIn() && (request.auth.uid == userId || isTokenAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().memberId == existing().memberId &&
+                       incoming().role == existing().role &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'emailVerified', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid && isTokenAdmin() || isAdmin());
+      allow list: if isTokenAdmin();
+
+      allow create: if isTokenAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       incoming().active == true &&
+                       isValidAdminRecord(incoming(), adminUid);
+
+      allow update: if isTokenAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       incoming().adminUid == existing().adminUid &&
+                       incoming().email == existing().email &&
+                       incoming().role == existing().role &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidAdminRecord(incoming(), adminUid);
+
+      allow delete: if false;
+    }
+
+    match /admin_security_vault/{adminUid} {
+      allow get: if isAdmin() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list: if isTokenAdmin() && resource.data.adminUid == request.auth.uid;
+
+      allow create: if isAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       isNotLockedOut(adminUid) &&
+                       incoming().status == 'ACTIVE' &&
+                       isValidSecurityVaultSlot(incoming(), adminUid);
+
+      allow update: if isAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       incoming().adminUid == existing().adminUid &&
+                       isValidSecurityVaultSlot(incoming(), adminUid) &&
+                       (
+                         // Case 1: Rotating to a brand new ACTIVE 10s slot (requires not locked out & monotonic issuedAt)
+                         (incoming().status == 'ACTIVE' &&
+                          isNotLockedOut(adminUid) &&
+                          incoming().rotationId != existing().rotationId &&
+                          incoming().issuedAt >= existing().issuedAt) ||
+                         // Case 2: Consuming or expiring the currently ACTIVE slot without altering its digest
+                         (existing().status == 'ACTIVE' &&
+                          incoming().status in ['CONSUMED', 'EXPIRED'] &&
+                          incoming().rotationId == existing().rotationId &&
+                          incoming().passwordDigest == existing().passwordDigest &&
+                          incoming().issuedAt == existing().issuedAt)
+                       );
+
+      allow delete: if false;
+    }
+
+    match /consumed_rotations/{rotationId} {
+      allow get: if isAdmin() && isValidId(rotationId);
+      allow list: if isTokenAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(rotationId) &&
+                       isValidConsumedRotation(incoming(), rotationId);
+
+      // Anti-replay invariant: consumed rotation IDs are strictly append-only and immutable
+      allow update, delete: if false;
+    }
+
+    match /admin_clearances/{adminUid} {
+      allow get: if isAdmin() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list: if isTokenAdmin() && resource.data.adminUid == request.auth.uid;
+
+      function isAtomicVaultClearanceCommit() {
+        let vaultBefore = get(/databases/$(database)/documents/admin_security_vault/$(adminUid)).data;
+        let vaultAfter = getAfter(/databases/$(database)/documents/admin_security_vault/$(adminUid)).data;
+        return incoming().status == 'ACTIVE' &&
+               incoming().expiresAt > request.time &&
+               incoming().expiresAt <= request.time + duration.value(960, 's') &&
+               isNotLockedOut(adminUid) &&
+               exists(/databases/$(database)/documents/admin_security_vault/$(adminUid)) &&
+               vaultBefore.status == 'ACTIVE' &&
+               vaultBefore.rotationId == incoming().rotationId &&
+               // Server-side 10-second rotation expiry window enforcement
+               vaultBefore.issuedAt + duration.value(10, 's') >= request.time &&
+               vaultAfter.status == 'CONSUMED' &&
+               vaultAfter.rotationId == incoming().rotationId &&
+               // Atomic single-use anti-replay enforcement
+               !exists(/databases/$(database)/documents/consumed_rotations/$(incoming().rotationId)) &&
+               existsAfter(/databases/$(database)/documents/consumed_rotations/$(incoming().rotationId));
+      }
+
+      allow create: if isAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       isValidAdminClearance(incoming(), adminUid) &&
+                       isAtomicVaultClearanceCommit();
+
+      allow update: if isAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       incoming().adminUid == existing().adminUid &&
+                       isValidAdminClearance(incoming(), adminUid) &&
+                       (
+                         // Revoking an active clearance immediately on logout/lock
+                         (incoming().status == 'REVOKED' &&
+                          incoming().rotationId == existing().rotationId &&
+                          incoming().clearanceToken == existing().clearanceToken) ||
+                         // Issuing a fresh clearance via atomic vault consumption
+                         isAtomicVaultClearanceCommit()
+                       );
+
+      allow delete: if isAdmin() && isValidId(adminUid) && request.auth.uid == adminUid;
+    }
+
+    match /security_lockouts/{adminUid} {
+      allow get: if isAdmin() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list: if isTokenAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       isValidSecurityLockout(incoming(), adminUid);
+
+      allow update: if isAdmin() &&
+                       isValidId(adminUid) &&
+                       request.auth.uid == adminUid &&
+                       incoming().adminUid == existing().adminUid &&
+                       isValidSecurityLockout(incoming(), adminUid) &&
+                       (
+                         // Either not currently locked, or expired, or staying locked/extending lock, or clearing alongside a valid clearance commit
+                         !existing().isLocked ||
+                         existing().lockedUntil <= request.time ||
+                         (incoming().isLocked == true && incoming().lockedUntil >= existing().lockedUntil) ||
+                         (existsAfter(/databases/$(database)/documents/admin_clearances/$(adminUid)) &&
+                          getAfter(/databases/$(database)/documents/admin_clearances/$(adminUid)).data.status == 'ACTIVE')
+                       );
+
+      allow delete: if false;
+    }
+
+    match /security_events/{eventId} {
+      allow get: if isAdmin() || (isSignedIn() && existing().actorUid == request.auth.uid);
+      allow list: if isTokenAdmin() || (isSignedIn() && resource.data.actorUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(eventId) &&
+                       isValidSecurityEvent(incoming(), eventId);
+
+      // Audit logs are strictly immutable
+      allow update, delete: if false;
+    }
+  }
+}

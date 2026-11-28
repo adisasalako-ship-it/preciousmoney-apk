@@ -1,0 +1,333 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated PRECIOUSMONEY member profile synchronized after Firebase email/Google verification.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Authentication UID matching the document ID."
+        },
+        "memberId": {
+          "type": "string",
+          "description": "PRECIOUSMONEY treasury member identifier (e.g. RM-2026-1001)."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Member full display name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["MEMBER"],
+          "description": "Self-registered client profile role; strictly restricted to MEMBER."
+        },
+        "emailVerified": {
+          "type": "boolean",
+          "description": "Whether the member's email address has been verified via Firebase Auth."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "memberId",
+        "fullName",
+        "role",
+        "emailVerified",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized Firebase administrator identity bound to a verified allowlisted Google account.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the administrator matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "description": "Verified Google account email on the allowlist."
+        },
+        "memberId": {
+          "type": "string",
+          "description": "PRECIOUSMONEY administrator ID (e.g. RM-ADMIN-0001)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["ADMIN"],
+          "description": "Administrator role marker."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the administrator account is active."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "adminUid",
+        "email",
+        "memberId",
+        "role",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SecurityVaultSlot": {
+      "title": "SecurityVaultSlot",
+      "description": "Server-timed 10-second rotating master password digest slot. Never stores plaintext passwords.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string"
+        },
+        "rotationId": {
+          "type": "string",
+          "description": "Unique cryptographically random identifier for the 10-second rotation slot."
+        },
+        "passwordDigest": {
+          "type": "string",
+          "description": "64-char lowercase hex SHA-256 digest of rotationId:password."
+        },
+        "passwordLength": {
+          "type": "integer",
+          "description": "Always 100."
+        },
+        "rotationIntervalSeconds": {
+          "type": "integer",
+          "description": "Always 10."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "CONSUMED", "EXPIRED"]
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "adminUid",
+        "rotationId",
+        "passwordDigest",
+        "passwordLength",
+        "rotationIntervalSeconds",
+        "status",
+        "issuedAt",
+        "updatedAt"
+      ]
+    },
+    "ConsumedRotation": {
+      "title": "ConsumedRotation",
+      "description": "Immutable anti-replay ledger recording single-use consumption of a rotationId.",
+      "type": "object",
+      "properties": {
+        "rotationId": {
+          "type": "string"
+        },
+        "adminUid": {
+          "type": "string"
+        },
+        "consumedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "rotationId",
+        "adminUid",
+        "consumedAt"
+      ]
+    },
+    "AdminClearance": {
+      "title": "AdminClearance",
+      "description": "Server-validated elevated admin console clearance session unlocked by atomic vault verification.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string"
+        },
+        "clearanceToken": {
+          "type": "string"
+        },
+        "rotationId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "REVOKED"]
+        },
+        "expiresInSeconds": {
+          "type": "integer"
+        },
+        "issuedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "adminUid",
+        "clearanceToken",
+        "rotationId",
+        "status",
+        "expiresInSeconds",
+        "issuedAt",
+        "expiresAt",
+        "updatedAt"
+      ]
+    },
+    "SecurityLockout": {
+      "title": "SecurityLockout",
+      "description": "Server-enforced brute-force lockout state tracking repeated failed verification attempts.",
+      "type": "object",
+      "properties": {
+        "adminUid": {
+          "type": "string"
+        },
+        "failedAttempts": {
+          "type": "integer"
+        },
+        "isLocked": {
+          "type": "boolean"
+        },
+        "lockDurationSeconds": {
+          "type": "integer"
+        },
+        "lockedUntil": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "adminUid",
+        "failedAttempts",
+        "isLocked",
+        "lockDurationSeconds",
+        "lockedUntil",
+        "updatedAt"
+      ]
+    },
+    "SecurityEvent": {
+      "title": "SecurityEvent",
+      "description": "Immutable Firestore security audit event log.",
+      "type": "object",
+      "properties": {
+        "eventId": {
+          "type": "string"
+        },
+        "actorUid": {
+          "type": "string"
+        },
+        "memberId": {
+          "type": "string"
+        },
+        "eventType": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["INFO", "WARNING", "HIGH", "CRITICAL"]
+        },
+        "route": {
+          "type": "string"
+        },
+        "details": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "eventId",
+        "actorUid",
+        "memberId",
+        "eventType",
+        "severity",
+        "route",
+        "details",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Per-user verified profile documents isolated strictly to the owning Firebase UID."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRecord"
+      },
+      "description": "Authorized Firebase administrator identities."
+    },
+    "/admin_security_vault/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/SecurityVaultSlot"
+      },
+      "description": "Cryptographic SHA-256 digest of the active 100-character 10-second rotating master password."
+    },
+    "/consumed_rotations/{rotationId}": {
+      "schema": {
+        "$ref": "#/entities/ConsumedRotation"
+      },
+      "description": "Immutable anti-replay log of consumed rotation IDs."
+    },
+    "/admin_clearances/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminClearance"
+      },
+      "description": "Server-validated elevated admin console clearances."
+    },
+    "/security_lockouts/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/SecurityLockout"
+      },
+      "description": "Failed attempt counter and temporary lockout enforcement."
+    },
+    "/security_events/{eventId}": {
+      "schema": {
+        "$ref": "#/entities/SecurityEvent"
+      },
+      "description": "Append-only security audit trail."
+    }
+  }
+}
